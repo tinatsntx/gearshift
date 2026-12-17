@@ -1,8 +1,7 @@
 // The local Gearshift panel: one self-contained page served by the helper on
 // loopback. Everything the page shows is set with textContent; it never builds
-// HTML from data. The script avoids template literals because this whole file
-// is one raw template string.
-export const localPanel = String.raw`<!doctype html><html lang="en"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Gearshift Desktop</title><style>
+// HTML from data. The script avoids template literals because the page uses raw template strings.
+const panelStart = String.raw`<!doctype html><html lang="en"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Gearshift Desktop</title><style>
 :root{color-scheme:light dark;--fg:#16181d;--muted:#565d6b;--bg:#ffffff;--card:#f5f6f8;--line:#c9ced8;--accent:#1d4ed8;--ok:#0f6b3a;--warn:#8a4b00;--bad:#a11a1a}
 @media (prefers-color-scheme:dark){:root{--fg:#eceef2;--muted:#aab1bf;--bg:#14161a;--card:#1d2026;--line:#3a404c;--accent:#8ab4ff;--ok:#6fd49a;--warn:#f0b866;--bad:#ff8f8f}}
 [hidden]{display:none!important}
@@ -63,7 +62,8 @@ dialog{color:var(--fg);background:var(--bg);border:1px solid var(--line);border-
 <h2>Why a subagent was not routed</h2><pre id=reasons></pre>
 <p class=muted>Waiting for an eligible subagent is normal. Gearshift does not create work or authorize delegation.</p>
 <button id=pair hidden>Pair with ChatGPT</button><button id=refresh>Refresh status</button>
-<script>
+<script>`;
+export const localPanelScript = String.raw`
 var q=function(id){return document.getElementById(id)};
 var dirty=false,lastStatus=null,drafts={},deltas={},stream=null,refreshTimer=null,PENDING_KEY='gearshift_pending';
 q('enabled').onchange=q('goal').onchange=function(){dirty=true};
@@ -431,4 +431,5 @@ refresh().then(function(s){
   pending().forEach(function(item){deliver(item).catch(function(){})});
 });
 setInterval(refresh,10000);
-</script></html>`;
+`;
+export const localPanel = panelStart + localPanelScript + "</script></html>";

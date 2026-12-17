@@ -1,4 +1,6 @@
 import express from "express";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { isIP } from "node:net";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -12,9 +14,11 @@ import { Control,Settings,hash,opaque } from "./control.mjs";
 import { GithubOAuth } from "./oauth.mjs";
 const URI="ui://gearshift/panel-0.4.0-1.html";
 const cookie=(req,name)=>req.headers.cookie?.split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1);
-export function buildApp({store,baseUrl,clientId,clientSecret,fetcher,uiHtml}={}) {
+export function buildApp({store,baseUrl,clientId,clientSecret,fetcher,uiHtml,trustedProxies=false}={}) {
   const control=new Control(store),oauth=new GithubOAuth(store,{baseUrl,clientId,clientSecret,fetcher});
-  const app=express();app.disable("x-powered-by");app.set("trust proxy",1);
+  const app=express();app.disable("x-powered-by");
+  // Only honor forwarded addresses from explicitly configured ingress addresses.
+  app.set("trust proxy",trustedProxies);
   app.use(express.json({limit:"32kb"}));app.use(express.urlencoded({extended:false,limit:"8kb"}));
   app.use((req,res,next)=>{res.setHeader("Cache-Control","no-store");res.setHeader("Referrer-Policy","no-referrer");res.setHeader("X-Content-Type-Options","nosniff");next();});
   const flowCookie=(res,state)=>res.cookie("gearshift_flow",hash(state),{httpOnly:true,secure:baseUrl.startsWith("https:"),sameSite:"lax",maxAge:300000,path:"/github"});
@@ -30,7 +34,13 @@ export function buildApp({store,baseUrl,clientId,clientSecret,fetcher,uiHtml}={}
   app.get("/privacy",(_req,res)=>res.type("text").send("Gearshift private preview. GitHub identity uses read:user, with no repository permissions. This service stores hashed authorization tokens, opaque device/task IDs, settings and operational routing metadata. It never receives API keys, task names, prompts, code or local paths. Local task classification goes directly to OpenAI on the user's API project. Devices can be disconnected from the panel. Synthetic tests do not prove quality or savings. Preview database deletion removes hosted records."));
   app.post("/device/pair/start",async(_req,res)=>{res.json(await control.startPair());});
   app.get("/pair/:ticket",async(req,res)=>{const ticket=z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(req.params.ticket);const state=await oauth.flow({kind:"pair",ticket});flowCookie(res,state);res.redirect(oauth.githubUrl(state));});
-  app.get("/github/callback",async(req,res)=>{
+  // Per process for the single-instance preview. Bound attempts before any token exchange.
+  const callbackLimit=rateLimit({
+    windowMs:60_000,limit:30,standardHeaders:"draft-7",legacyHeaders:false,
+    keyGenerator:req=>ipKeyGenerator(isIP(req.ip)?req.ip:req.socket.remoteAddress),
+    message:{error:"too_many_requests"}
+  });
+  app.get("/github/callback",callbackLimit,async(req,res)=>{
     const state=z.string().parse(req.query.state),code=z.string().parse(req.query.code);
     if(cookie(req,"gearshift_flow")!==hash(state))return res.status(400).send("Sign-in browser mismatch. Start again from Gearshift.");
     res.clearCookie("gearshift_flow",{path:"/github"});
@@ -63,6 +73,6 @@ export function buildApp({store,baseUrl,clientId,clientSecret,fetcher,uiHtml}={}
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   if(!process.env.DATABASE_URL||!process.env.PUBLIC_BASE_URL)throw Error("service_configuration_required");
   const store=new PostgresStore(process.env.DATABASE_URL);await store.init();
-  const {app}=buildApp({store,baseUrl:process.env.PUBLIC_BASE_URL.replace(/\/$/,""),clientId:process.env.GITHUB_CLIENT_ID,clientSecret:process.env.GITHUB_CLIENT_SECRET});
+  const {app}=buildApp({store,trustedProxies:process.env.GEARSHIFT_TRUSTED_PROXIES||false,baseUrl:process.env.PUBLIC_BASE_URL.replace(/\/$/,""),clientId:process.env.GITHUB_CLIENT_ID,clientSecret:process.env.GITHUB_CLIENT_SECRET});
   app.listen(Number(process.env.PORT??8787),"0.0.0.0",()=>console.log("Gearshift 0.3 service ready"));
 }
